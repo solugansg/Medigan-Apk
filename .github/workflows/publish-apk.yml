@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'Medigan.apk'
+      - 'release_version.json'
+      - '.github/workflows/publish-apk.yml'
 permissions:
   contents: write
 concurrency:
@@ -34,17 +36,25 @@ jobs:
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")"
           test -n "$VERSION"
           [[ "$CODE" =~ ^[0-9]+$ ]]
+          DISPLAY_VERSION="$VERSION"
+          if [ -f "release_version.json" ]; then
+            LABEL="$(jq -r '.versionLabel // empty' release_version.json)"
+            if [ -n "$LABEL" ]; then
+              DISPLAY_VERSION="$LABEL"
+            fi
+          fi
           SAFE="$(printf '%s' "$VERSION" | tr -c '[:alnum:].-' '-')"
           TAG="v${SAFE}-${CODE}"
           DIGEST="$(sha256sum "$APK" | cut -d' ' -f1)"
+          printf 'Android version: %s\nTechnical versionName: %s\nVersionCode: %s\nSHA256: %s\n' "$DISPLAY_VERSION" "$VERSION" "$CODE" "$DIGEST" > release-notes.txt
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             EXISTING="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
             if grep -Fq "SHA256: $DIGEST" <<< "$EXISTING"; then
-              echo "This exact version already exists."
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$APP $DISPLAY_VERSION" --notes-file release-notes.txt --latest
+              echo "Updated existing release metadata to $DISPLAY_VERSION."
               exit 0
             fi
             echo "::error::Version already exists. Increment Android versionCode/versionName before publishing."
             exit 1
           fi
-          printf 'Android version: %s\nVersionCode: %s\nSHA256: %s\n' "$VERSION" "$CODE" "$DIGEST" > release-notes.txt
-          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$APP $VERSION" --notes-file release-notes.txt --latest
+          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$APP $DISPLAY_VERSION" --notes-file release-notes.txt --latest
